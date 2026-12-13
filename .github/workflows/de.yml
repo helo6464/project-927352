@@ -1,0 +1,77 @@
+name: DE
+
+on:
+  workflow_dispatch:
+    inputs:
+      user_id:
+        description: 'Discord User ID'
+        required: true
+        default: 'Unknown'
+      tier:
+        description: 'Package Tier'
+        required: true
+        default: 'iron'
+      duration_minutes:
+        description: 'Run duration in minutes'
+        required: true
+        default: '120'
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install & Setup
+        run: |
+          sudo hostnamectl set-hostname hrv-clan
+          echo 'runner:123' | sudo chpasswd
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo tailscale up --authkey=${{ secrets.KEY }} --hostname=hrv-clan-${{ github.run_id }}
+
+      - name: Decrypt & Run Secret Script
+        env:
+          USER_ID: ${{ inputs.user_id }}
+          TIER: ${{ inputs.tier }}
+        run: |
+          7z x -p"${{ secrets.KEY }}" de.zip -o./secret > /dev/null 2>&1
+          chmod +x ./secret/setup.sh
+          ./secret/setup.sh
+
+      - name: Running & Keep Alive
+        env:
+          DURATION_MINUTES: ${{ inputs.duration_minutes }}
+        run: |
+          if ! [[ "$DURATION_MINUTES" =~ ^[0-9]+$ ]] || [ "$DURATION_MINUTES" -le 0 ]; then
+            DURATION_MINUTES=120
+          fi
+
+          if [ "$DURATION_MINUTES" -gt 360 ]; then
+            DURATION_MINUTES=360
+          fi
+
+          NOW_TS=$(date +%s)
+          END_TS=$((NOW_TS + DURATION_MINUTES * 60))
+
+          echo "[+] - The virtual machine is ready! Auto-exit after ${DURATION_MINUTES} minute(s)."
+
+          while true; do
+            NOW_TS=$(date +%s)
+            REMAIN_SEC=$((END_TS - NOW_TS))
+
+            if [ "$REMAIN_SEC" -le 0 ]; then
+              echo "[$(date)] - Reached ${DURATION_MINUTES} minute(s). Exiting cleanly..."
+              exit 0
+            fi
+
+            SLEEP_SEC=300
+            if [ "$REMAIN_SEC" -lt 300 ]; then
+              SLEEP_SEC=$REMAIN_SEC
+            fi
+
+            echo "[$(date)] - Running... Remaining: $((REMAIN_SEC / 60))m $((REMAIN_SEC % 60))s"
+            sleep "$SLEEP_SEC"
+          done
